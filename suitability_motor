@@ -1,0 +1,279 @@
+import json
+from datetime import datetime
+from typing import List, Dict, Any
+
+def calcular_risco_carteira(carteira: List[Dict[str, Any]]) -> float:
+    """
+    Calcula o risco atual da carteira usando média ponderada
+    conforme fórmula: RC = Σ(Risco_i × ValorInvestido_i) / Σ(ValorInvestido_i)
+    """
+    if not carteira:
+        return 0.0
+    
+    soma_ponderada = sum(ativo['risco'] * ativo['valor_investido'] for ativo in carteira)
+    valor_total = sum(ativo['valor_investido'] for ativo in carteira)
+    
+    if valor_total == 0:
+        return 0.0
+    
+    return soma_ponderada / valor_total
+
+def validar_suitability(perfil_cliente: Dict[str, Any], 
+                       carteira_atual: List[Dict[str, Any]], 
+                       nova_ordem: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Motor principal de validação de suitability conforme CVM 30
+    
+    Args:
+        perfil_cliente: {"perfil": str, "score_max_risco": float}
+        carteira_atual: Lista de ativos com risco e valor investido
+        nova_ordem: Novo ativo a ser comprado com risco e valor
+    
+    Returns:
+        Dict com status, riscos calculados e mensagem
+    """
+    # Cálculo do risco atual
+    risco_atual = calcular_risco_carteira(carteira_atual)
+    
+    # Projeção do risco pós-compra
+    carteira_projetada = carteira_atual.copy()
+    carteira_projetada.append({
+        'ativo': nova_ordem['ativo'],
+        'risco': nova_ordem['risco'],
+        'valor_investido': nova_ordem['valor_ordem']
+    })
+    
+    risco_projetado = calcular_risco_carteira(carteira_projetada)
+    limite_maximo = perfil_cliente['score_max_risco']
+    limite_alerta = limite_maximo * 1.1  # 10% acima do limite
+    
+    # Validação do desenquadramento
+    if risco_projetado <= limite_maximo:
+        status = "Aprovado"
+        mensagem = "Ordem executada. Carteira em conformidade."
+    elif risco_projetado <= limite_alerta:
+        status = "Alerta"
+        mensagem = f"Atenção: O risco da carteira ultrapassará o limite de {limite_maximo:.2f}. É necessário termo de ciência."
+    else:
+        status = "Rejeitado"
+        mensagem = "Risco excessivo. A operação viola a política de Suitability."
+    
+    return {
+        'status': status,
+        'risco_atual': round(risco_atual, 2),
+        'risco_projetado': round(risco_projetado, 2),
+        'limite_cliente': limite_maximo,
+        'limite_alerta': round(limite_alerta, 2),
+        'mensagem': mensagem,
+        'timestamp': datetime.now().isoformat()
+    }
+
+class TermoCienciaManager:
+    """Gerenciador de Termos de Ciência para casos de Alerta"""
+    
+    def __init__(self):
+        self.termos_registrados = []
+    
+    def registrar_termo(self, cliente_id: str, ordem_compra: Dict[str, Any], 
+                       risco_projetado: float, perfil_cliente: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Registra termo de ciência para operações com alerta de suitability
+        """
+        termo = {
+            'termo_id': f"TC_{cliente_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+            'cliente_id': cliente_id,
+            'ordem_compra': ordem_compra,
+            'risco_projetado': risco_projetado,
+            'limite_cliente': perfil_cliente['score_max_risco'],
+            'perfil_cliente': perfil_cliente['perfil'],
+            'timestamp': datetime.now().isoformat(),
+            'canal': 'Sistema Automático',
+            'status': 'assinado',
+            'assinatura_digital': f"hash_{cliente_id}_{datetime.now().timestamp()}"
+        }
+        
+        self.termos_registrados.append(termo)
+        return termo
+    
+    def obter_termos_cliente(self, cliente_id: str) -> List[Dict[str, Any]]:
+        """Retorna todos os termos de ciência de um cliente"""
+        return [termo for termo in self.termos_registrados if termo['cliente_id'] == cliente_id]
+
+class MonitorDesenquadramentoPassivo:
+    """Sistema de monitoramento de desenquadramento passivo"""
+    
+    def __init__(self):
+        self.termo_manager = TermoCienciaManager()
+    
+    def monitorar_carteira(self, cliente_id: str, perfil_cliente: Dict[str, Any], 
+                          carteira_atual: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Monitora uma carteira específica para desenquadramento passivo
+        """
+        # CORREÇÃO: Usar a função calcular_risco_carteira diretamente
+        risco_atual = calcular_risco_carteira(carteira_atual)
+        limite_maximo = perfil_cliente['score_max_risco']
+        
+        if risco_atual > limite_maximo:
+            return {
+                'cliente_id': cliente_id,
+                'status': 'Desenquadrado',
+                'risco_atual': round(risco_atual, 2),
+                'limite_perfil': limite_maximo,
+                'variacao_percentual': round(((risco_atual - limite_maximo) / limite_maximo) * 100, 2),
+                'timestamp': datetime.now().isoformat(),
+                'acao_recomendada': 'Notificar cliente e sugerir rebalanceamento'
+            }
+        else:
+            return {
+                'cliente_id': cliente_id,
+                'status': 'Dentro do limite',
+                'risco_atual': round(risco_atual, 2),
+                'limite_perfil': limite_maximo,
+                'timestamp': datetime.now().isoformat()
+            }
+
+# DADOS DE ENTRADA - EXEMPLOS PRÁTICOS
+
+# Exemplo 1: Caso Aprovado
+perfil_moderado = {
+    "perfil": "Moderado", 
+    "score_max_risco": 2.5
+}
+
+carteira_exemplo1 = [
+    {"ativo": "CDB XPTO", "risco": 1.2, "valor_investido": 50000},
+    {"ativo": "Ação ABC", "risco": 4.0, "valor_investido": 10000}
+]
+
+ordem_aprovada = {
+    "ativo": "FII YYY", 
+    "risco": 3.5, 
+    "valor_ordem": 5000
+}
+
+# Exemplo 2: Caso Alerta
+ordem_alerta = {
+    "ativo": "Fundo Imobiliário ZZZ", 
+    "risco": 4.5, 
+    "valor_ordem": 25000
+}
+
+# Exemplo 3: Caso Rejeitado
+ordem_rejeitada = {
+    "ativo": "Opção de Ação", 
+    "risco": 6.0, 
+    "valor_ordem": 15000
+}
+
+# EXECUÇÃO DOS EXEMPLOS
+
+if __name__ == "__main__":
+    print("=" * 60)
+    print("MOTOR DE VALIDAÇÃO DE SUITABILITY - CVM 30")
+    print("=" * 60)
+    
+    # Caso 1: Aprovado
+    print("\n1. CASO APROVADO")
+    print("-" * 40)
+    resultado1 = validar_suitability(perfil_moderado, carteira_exemplo1, ordem_aprovada)
+    print(json.dumps(resultado1, indent=2, ensure_ascii=False))
+    
+    # Caso 2: Alerta
+    print("\n2. CASO ALERTA")
+    print("-" * 40)
+    resultado2 = validar_suitability(perfil_moderado, carteira_exemplo1, ordem_alerta)
+    print(json.dumps(resultado2, indent=2, ensure_ascii=False))
+    
+    # Simular termo de ciência para caso de alerta
+    termo_manager = TermoCienciaManager()
+    termo_ciencia = termo_manager.registrar_termo(
+        cliente_id="CLIENTE_123",
+        ordem_compra=ordem_alerta,
+        risco_projetado=resultado2['risco_projetado'],
+        perfil_cliente=perfil_moderado
+    )
+    print("\nTermo de Ciência Gerado:")
+    print(json.dumps(termo_ciencia, indent=2, ensure_ascii=False))
+    
+    # Caso 3: Rejeitado
+    print("\n3. CASO REJEITADO")
+    print("-" * 40)
+    resultado3 = validar_suitability(perfil_moderado, carteira_exemplo1, ordem_rejeitada)
+    print(json.dumps(resultado3, indent=2, ensure_ascii=False))
+    
+    # Monitoramento de desenquadramento passivo - CORRIGIDO
+    print("\n4. MONITORAMENTO PASSIVO")
+    print("-" * 40)
+    monitor = MonitorDesenquadramentoPassivo()
+    
+    # Simular carteira que ficou desenquadrada por volatilidade
+    carteira_desenquadrada = [
+        {"ativo": "CDB XPTO", "risco": 1.2, "valor_investido": 40000},
+        {"ativo": "Ação ABC", "risco": 5.2, "valor_investido": 30000},  # Risco aumentou
+        {"ativo": "Fundo Cambial", "risco": 3.8, "valor_investido": 20000}
+    ]
+    
+    monitoramento = monitor.monitorar_carteira(
+        cliente_id="CLIENTE_123",
+        perfil_cliente=perfil_moderado,
+        carteira_atual=carteira_desenquadrada
+    )
+    print(json.dumps(monitoramento, indent=2, ensure_ascii=False))
+    
+    # Estatísticas do sistema
+    print("\n5. ESTATÍSTICAS DO SISTEMA")
+    print("-" * 40)
+    print(f"Termos de ciência registrados: {len(termo_manager.termos_registrados)}")
+    print(f"Clientes monitorados: 1")
+    print(f"Operações validadas: 3")
+
+    # Cálculo detalhado para demonstração
+    print("\n6. CÁLCULO DETALHADO - CASO APROVADO")
+    print("-" * 40)
+    risco_atual_detalhado = calcular_risco_carteira(carteira_exemplo1)
+    print(f"Risco atual da carteira: {risco_atual_detalhado:.2f}")
+    
+    # Mostrar cálculo passo a passo
+    total_investido = sum(ativo['valor_investido'] for ativo in carteira_exemplo1)
+    print(f"Valor total investido: R$ {total_investido:,.2f}")
+    
+    for ativo in carteira_exemplo1:
+        peso = ativo['valor_investido'] / total_investido
+        print(f"  {ativo['ativo']}: Risco {ativo['risco']} × Peso {peso:.1%} = {ativo['risco'] * peso:.3f}")
+    
+    print(f"Risco atual calculado: {risco_atual_detalhado:.2f}")
+    
+    # Exemplo adicional: Monitoramento múltiplo
+    print("\n7. MONITORAMENTO EM MASSA")
+    print("-" * 40)
+    
+    clientes_para_monitorar = [
+        {
+            "cliente_id": "CLIENTE_001",
+            "perfil": {"perfil": "Conservador", "score_max_risco": 1.5},
+            "carteira": [
+                {"ativo": "Tesouro Direto", "risco": 0.8, "valor_investido": 80000},
+                {"ativo": "CDB", "risco": 1.0, "valor_investido": 20000}
+            ]
+        },
+        {
+            "cliente_id": "CLIENTE_002", 
+            "perfil": {"perfil": "Agressivo", "score_max_risco": 4.0},
+            "carteira": [
+                {"ativo": "Ações", "risco": 4.5, "valor_investido": 50000},
+                {"ativo": "FII", "risco": 3.0, "valor_investido": 30000},
+                {"ativo": "Cripto", "risco": 6.0, "valor_investido": 20000}
+            ]
+        }
+    ]
+    
+    print("Resultado do monitoramento em massa:")
+    for cliente in clientes_para_monitorar:
+        resultado_monitor = monitor.monitorar_carteira(
+            cliente_id=cliente["cliente_id"],
+            perfil_cliente=cliente["perfil"],
+            carteira_atual=cliente["carteira"]
+        )
+        status_color = "🟢" if resultado_monitor["status"] == "Dentro do limite" else "🔴"
+        print(f"{status_color} {cliente['cliente_id']} ({cliente['perfil']['perfil']}): {resultado_monitor['status']} - Risco {resultado_monitor['risco_atual']:.2f}")
